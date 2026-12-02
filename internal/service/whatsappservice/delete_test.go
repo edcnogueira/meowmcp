@@ -12,6 +12,7 @@ import (
 	. "github.com/onsi/gomega"
 
 	"github.com/edcnogueira/meowmcp/internal/domain"
+	"github.com/edcnogueira/meowmcp/internal/providers/whatsappprovider"
 	"github.com/edcnogueira/meowmcp/internal/repositories/messagesrepo"
 	"github.com/edcnogueira/meowmcp/internal/service/whatsappservice"
 )
@@ -20,6 +21,8 @@ type deleteWhatsApp struct {
 	*fakeWhatsApp
 	chats   []string
 	deleted []string
+	via     map[string]string   // message ID -> chat JID its deletion was addressed to
+	phone   []domain.PhoneEntry // nil: the phone does not answer
 	err     error
 }
 
@@ -27,11 +30,28 @@ func (f *deleteWhatsApp) DeleteForMe(_ context.Context, chatJID string, msgs []d
 	if f.err != nil {
 		return f.err
 	}
+	if f.via == nil {
+		f.via = make(map[string]string)
+	}
 	f.chats = append(f.chats, chatJID)
 	for _, m := range msgs {
 		f.deleted = append(f.deleted, m.ID)
+		f.via[m.ID] = chatJID
 	}
 	return nil
+}
+
+func (f *deleteWhatsApp) PhoneHistory(_ context.Context, _ string, from, to time.Time) (string, []domain.PhoneEntry, error) {
+	if f.phone == nil {
+		return "", nil, domain.ErrPhoneUnreachable
+	}
+	var out []domain.PhoneEntry
+	for _, e := range f.phone {
+		if !e.Message.Timestamp.Before(from) && e.Message.Timestamp.Before(to) {
+			out = append(out, e)
+		}
+	}
+	return f.lidJID, out, nil
 }
 
 var _ = Describe("DeleteForMe", func() {
@@ -88,7 +108,7 @@ var _ = Describe("DeleteForMe", func() {
 		Expect(file).NotTo(BeAnExistingFile())
 	})
 
-	It("wipes whole days and keeps the messages around them", func() {
+	It("wipes the stored messages of whole days when the phone does not answer, and says so", func() {
 		before, after := message(wa.pnJID, day.Add(-time.Second)), message(wa.pnJID, day.AddDate(0, 0, 1))
 		other := message(gofakeit.Numerify("55119########")+"@s.whatsapp.net", day.Add(time.Hour))
 		msgs := []domain.Message{before, after, other}
@@ -101,6 +121,7 @@ var _ = Describe("DeleteForMe", func() {
 
 		Expect(err).NotTo(HaveOccurred())
 		Expect(resp.Deleted).To(Equal(250))
+		Expect(resp.PhoneUnreachable).To(BeTrue())
 		Expect(wa.deleted).To(HaveLen(250))
 		Expect(remaining()).To(ConsistOf(before.ID, after.ID, other.ID))
 	})
@@ -125,5 +146,93 @@ var _ = Describe("DeleteForMe", func() {
 		Expect(err).To(MatchError(domain.ErrMessageNotFound))
 		Expect(wa.deleted).To(BeEmpty())
 		Expect(remaining()).To(ConsistOf(m.ID))
+	})
+
+	It("deletes nothing by kind when the phone does not answer", func() {
+		m := message(wa.pnJID, day)
+		Expect(repo.SaveMessages(ctx, []domain.Message{m})).To(Succeed())
+
+		_, err := service.DeleteForMe(ctx, &whatsappservice.DeleteForMeRequest{
+			Chat: wa.pnJID, Days: []time.Time{day}, Kinds: []domain.EntryKind{domain.EntryNotice},
+		})
+
+		Expect(err).To(MatchError(domain.ErrPhoneUnreachable))
+		Expect(wa.deleted).To(BeEmpty())
+		Expect(remaining()).To(ConsistOf(m.ID))
+	})
+
+	Context("when the phone lists the day", func() {
+		var (
+			text, deletedRow              domain.Message
+			notice, placeholder, viewOnce domain.PhoneEntry
+		)
+
+		entry := func(kind domain.EntryKind, ts time.Time) domain.PhoneEntry {
+			return domain.PhoneEntry{Kind: kind, Message: domain.Message{ID: gofakeit.UUID(), Timestamp: ts}}
+		}
+
+		BeforeEach(func() {
+			text = message(wa.pnJID, day.Add(time.Minute))
+			deletedRow = message(wa.pnJID, day.Add(2*time.Minute))
+			deletedRow.Text = whatsappprovider.DeletedMessageText
+			Expect(repo.SaveMessages(ctx, []domain.Message{text, deletedRow})).To(Succeed())
+
+			notice = entry(domain.EntryNotice, day.Add(3*time.Minute))
+			placeholder = entry(domain.EntryDeleted, deletedRow.Timestamp)
+			viewOnce = entry(domain.EntryViewOnce, day.Add(4*time.Minute))
+			wa.phone = []domain.PhoneEntry{
+				{Kind: domain.EntryMessage, Message: domain.Message{ID: text.ID, Timestamp: text.Timestamp}},
+				{Kind: domain.EntryMessage, Message: domain.Message{ID: gofakeit.UUID(), Timestamp: deletedRow.Timestamp, FromMe: true}},
+				notice, placeholder, viewOnce,
+				entry(domain.EntryNotice, day.AddDate(0, 0, 1)),
+			}
+		})
+
+		It("wipes the day by the phone's keys, with the lines the server never stored", func() {
+			resp, err := service.DeleteForMe(ctx, &whatsappservice.DeleteForMeRequest{Chat: wa.pnJID, Days: []time.Time{day}})
+
+			Expect(err).NotTo(HaveOccurred())
+			Expect(resp.PhoneUnreachable).To(BeFalse())
+			Expect(resp.Deleted).To(Equal(5))
+			Expect(wa.via).To(HaveLen(5))
+			Expect(wa.via).To(And(
+				HaveKeyWithValue(text.ID, wa.lidJID),
+				HaveKeyWithValue(notice.Message.ID, wa.lidJID),
+				HaveKeyWithValue(placeholder.Message.ID, wa.lidJID),
+				HaveKeyWithValue(viewOnce.Message.ID, wa.lidJID),
+			))
+			Expect(remaining()).To(BeEmpty())
+		})
+
+		It("deletes only the notices when asked for them", func() {
+			resp, err := service.DeleteForMe(ctx, &whatsappservice.DeleteForMeRequest{
+				Chat: wa.pnJID, Days: []time.Time{day}, Kinds: []domain.EntryKind{domain.EntryNotice},
+			})
+
+			Expect(err).NotTo(HaveOccurred())
+			Expect(resp.Deleted).To(Equal(1))
+			Expect(wa.via).To(Equal(map[string]string{notice.Message.ID: wa.lidJID}))
+			Expect(remaining()).To(ConsistOf(text.ID, deletedRow.ID))
+		})
+
+		It("deletes a deleted-message placeholder by the phone's ID and forgets the stored message", func() {
+			resp, err := service.DeleteForMe(ctx, &whatsappservice.DeleteForMeRequest{
+				Chat: wa.pnJID, Days: []time.Time{day}, Kinds: []domain.EntryKind{domain.EntryDeleted},
+			})
+
+			Expect(err).NotTo(HaveOccurred())
+			Expect(resp.Deleted).To(Equal(1))
+			Expect(wa.via).To(Equal(map[string]string{placeholder.Message.ID: wa.lidJID}))
+			Expect(remaining()).To(ConsistOf(text.ID))
+		})
+
+		It("deletes a stored deleted message by ID through the placeholder the phone shows for it", func() {
+			resp, err := service.DeleteForMe(ctx, &whatsappservice.DeleteForMeRequest{Chat: wa.pnJID, MessageIDs: []string{deletedRow.ID}})
+
+			Expect(err).NotTo(HaveOccurred())
+			Expect(resp.Deleted).To(Equal(1))
+			Expect(wa.via).To(Equal(map[string]string{placeholder.Message.ID: wa.lidJID, deletedRow.ID: wa.pnJID}))
+			Expect(remaining()).To(ConsistOf(text.ID))
+		})
 	})
 })

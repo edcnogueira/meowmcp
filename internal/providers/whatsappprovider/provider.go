@@ -50,6 +50,9 @@ type Provider struct {
 	lastErr    string
 	groupNames map[types.JID]struct{}
 
+	historyMu sync.Mutex        // one phone history request at a time: answers carry no request ID
+	history   chan phoneHistory // answer to the request in flight
+
 	runCtx context.Context
 }
 
@@ -70,6 +73,7 @@ func New(ctx context.Context, dsn string, logger *zap.Logger) (*Provider, error)
 		onUpdate:   func(context.Context, Update) {},
 		state:      domain.ConnectionStateLoggedOut,
 		groupNames: make(map[types.JID]struct{}),
+		history:    make(chan phoneHistory, 1),
 		runCtx:     context.Background(),
 	}
 	if device.ID != nil {

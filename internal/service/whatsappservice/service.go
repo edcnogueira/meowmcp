@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"strings"
+	"time"
 
 	"github.com/jamillosantos/logctx"
 	"go.uber.org/zap"
@@ -28,6 +29,7 @@ type WhatsApp interface {
 	SendMedia(ctx context.Context, chatJID string, media domain.OutgoingMedia, quoted *domain.Message) (domain.SentMessage, error)
 	MarkRead(ctx context.Context, chatJID string, msgs []domain.Message) error
 	DeleteForMe(ctx context.Context, chatJID string, msgs []domain.Message) error
+	PhoneHistory(ctx context.Context, chatJID string, from, to time.Time) (phoneChatJID string, entries []domain.PhoneEntry, err error)
 	DownloadMedia(ctx context.Context, ref []byte, dst *os.File) error
 }
 

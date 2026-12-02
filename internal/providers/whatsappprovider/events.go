@@ -7,6 +7,7 @@ import (
 
 	"go.mau.fi/whatsmeow"
 	"go.mau.fi/whatsmeow/proto/waE2E"
+	"go.mau.fi/whatsmeow/proto/waHistorySync"
 	"go.mau.fi/whatsmeow/types"
 	"go.mau.fi/whatsmeow/types/events"
 	"go.uber.org/zap"
@@ -14,7 +15,7 @@ import (
 	"github.com/edcnogueira/meowmcp/internal/domain"
 )
 
-const deletedMessageText = "[message deleted]"
+const DeletedMessageText = "[message deleted]"
 
 func (p *Provider) handleEvent(cli *whatsmeow.Client, evt any) {
 	ctx := p.runCtx
@@ -90,6 +91,10 @@ func (p *Provider) chatEntry(ctx context.Context, cli *whatsmeow.Client, chat ty
 }
 
 func (p *Provider) handleHistorySync(ctx context.Context, cli *whatsmeow.Client, e *events.HistorySync) {
+	if e.Data.GetSyncType() == waHistorySync.HistorySync_ON_DEMAND {
+		p.deliverPhoneHistory(e)
+		return
+	}
 	var u Update
 	for _, conv := range e.Data.GetConversations() {
 		rawJID, err := types.ParseJID(conv.GetID())
@@ -139,7 +144,7 @@ func (p *Provider) convertMessage(ctx context.Context, cli *whatsmeow.Client, ch
 	if pm := e.Message.GetProtocolMessage(); pm != nil {
 		switch pm.GetType() {
 		case waE2E.ProtocolMessage_REVOKE:
-			return domain.Message{}, &Edit{ChatJID: chat.String(), MessageID: pm.GetKey().GetID(), Text: deletedMessageText}, false
+			return domain.Message{}, &Edit{ChatJID: chat.String(), MessageID: pm.GetKey().GetID(), Text: DeletedMessageText}, false
 		case waE2E.ProtocolMessage_MESSAGE_EDIT:
 			c := ExtractContent(pm.GetEditedMessage())
 			return domain.Message{}, &Edit{ChatJID: chat.String(), MessageID: pm.GetKey().GetID(), Text: c.Text}, false

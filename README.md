@@ -30,7 +30,7 @@ side answers — e.g. "book me a dentist appointment" end to end.
 | `send_file` | Sends a photo, video, audio, voice note or any document (with optional caption) from a server-side `file_path` or `data_base64`; optional quote-reply; echoes file name and caption |
 | `wait_for_reply` | Blocks up to 240 s for incoming messages; only for answers expected within seconds (bots, codes) |
 | `mark_as_read` | Sends read receipts for a chat |
-| `delete_for_me` | Deletes specific messages (`message_ids`) or whole days (`dates`) of a chat for you only: gone from the local history and from all your devices, kept by the other participants |
+| `delete_for_me` | Deletes specific messages (`message_ids`) or whole days (`dates`) of a chat for you only: gone from the local history and from all your devices, kept by the other participants. With `kinds`, deletes only the system notices, deleted-message placeholders or view-once media of those days |
 
 Read-only tools carry `readOnlyHint`. None of them sends read receipts: `get_messages`, `get_chat_state`,
 `get_media` and `wait_for_reply` return `marked_read: false`, and only `mark_as_read` marks anything.
@@ -70,6 +70,28 @@ Voice transcription uses any OpenAI-compatible `/audio/transcriptions` endpoint 
 only a `get_media` call with `transcribe=true` sends audio to it. It asks for `verbose_json` to get the
 confidence and falls back to `json` (no `transcript_unclear`) for models that reject it. Without
 `MEOWMCP_STT_API_KEY` audio is still downloaded and `transcription_error` says so.
+
+### Deleting
+
+`delete_for_me` is WhatsApp's *Delete for me*: the lines leave the local history and every device of yours,
+and the other participants keep theirs. It takes one chat and `message_ids`, `dates`, or both.
+
+A day in `dates` is read from your phone before it is deleted, because the phone shows lines a linked device
+never gets or gets under another ID:
+
+| `kinds` value | Line on the phone | Why the server cannot see it |
+|---|---|---|
+| `notice` | System lines: *You blocked this contact*, *You unblocked this contact*, security code changes, group changes | Written by the phone itself, never sent to linked devices |
+| `deleted` | *This message was deleted* | The phone keeps the placeholder under another ID than the deleted message had |
+| `view_once` | View-once photos, videos and audio | They often reach linked devices without content, so nothing is stored |
+
+Without `kinds` the whole day goes, those lines included. With `kinds` only the listed kinds go and the
+conversation stays: `{"chat": "+5511999998888", "dates": ["2026-12-01"], "kinds": ["notice"]}` removes the
+block notice of that day. A message shown as `[message deleted]` can also be deleted by its `id`.
+
+The phone has to be online to answer (about 2 s per 50 lines). When it does not, a call with `kinds` fails;
+a call without `kinds` deletes the messages stored on the server and returns a `warning` saying the lines
+above may remain.
 
 ### Watching a chat (events)
 

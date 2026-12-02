@@ -132,3 +132,19 @@ type OutgoingMedia struct {
 	Caption  string
 	Data     []byte
 }
+
+// PhoneEntry is one line of a chat as the user's phone lists it. Only the phone can name system notices (never sent
+// to linked devices) and "message deleted" placeholders (kept under another ID than the deleted message had).
+type PhoneEntry struct {
+	Message Message // key fields only: ID, FromMe, SenderJID, Timestamp
+	Kind    EntryKind
+}
+
+type EntryKind string
+
+const (
+	EntryMessage  EntryKind = "message"
+	EntryNotice   EntryKind = "notice"
+	EntryDeleted  EntryKind = "deleted"
+	EntryViewOnce EntryKind = "view_once"
+)

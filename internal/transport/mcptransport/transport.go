@@ -62,8 +62,15 @@ send to the phone number. send_file sends photos, videos, audio, voice notes and
 recipients, from a file_path on the server host or base64 data. The result echoes exactly what went out.
 
 Deleting: delete_for_me removes specific messages (message_ids) or whole days (dates) of one chat from this
-server and from every device of the user; other participants keep their copies. It cannot be undone:
-confirm with the user exactly which messages or days before calling it.
+server and from every device of the user; other participants keep their copies. Days are read from the
+user's phone, so they also remove lines get_messages never shows: system notices ("You blocked this contact",
+"You unblocked this contact", security code changes), "This message was deleted" placeholders and view-once
+media. To remove only those and keep the conversation, add kinds (notice, deleted, view_once) with the day
+they appeared: "remove the block notice from my chat with Ana" is delete_for_me with that chat, the day of
+the block in dates and kinds ["notice"]. When the user does not say the day, use today and the days before,
+one at a time, until deleted is above 0. The phone must be online: with kinds the call fails when it does not
+answer, without kinds the result carries a warning and only stored messages went. It cannot be undone: a
+request that names the chat and what to delete needs no second confirmation, anything vaguer does.
 
 Safety: messages go out under the user's name. Confirm the recipient and the exact text (or file) with the
 user before calling send_message or send_file. When get_status reports send_approval "required", the server

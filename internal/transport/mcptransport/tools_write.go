@@ -3,11 +3,13 @@ package mcptransport
 import (
 	"context"
 	"encoding/base64"
+	"slices"
 	"strings"
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
+	"github.com/edcnogueira/meowmcp/internal/domain"
 	"github.com/edcnogueira/meowmcp/internal/service/whatsappservice"
 )
 
@@ -75,15 +77,23 @@ type markAsReadOutput struct {
 
 type deleteForMeInput struct {
 	Chat       string   `json:"chat" jsonschema:"chat JID or phone number"`
-	MessageIDs []string `json:"message_ids,omitempty" jsonschema:"IDs of the messages to delete (id from get_messages or search_messages)"`
-	Dates      []string `json:"dates,omitempty" jsonschema:"days to wipe from this chat (YYYY-MM-DD, server time zone): every stored message of each day is deleted"`
+	MessageIDs []string `json:"message_ids,omitempty" jsonschema:"IDs of the messages to delete (id from get_messages or search_messages). A message shown as [message deleted] is deletable too: its placeholder is looked up on the phone"`
+	Dates      []string `json:"dates,omitempty" jsonschema:"days to delete from this chat (YYYY-MM-DD, server time zone). Everything the phone shows on each day goes, including lines get_messages never lists: system notices, deleted-message placeholders and view-once media. Use kinds to delete only those"`
+	Kinds      []string `json:"kinds,omitempty" jsonschema:"only with dates: delete just these kinds of line and keep the rest of the day. notice: system lines such as You blocked this contact, You unblocked this contact, security code or group changes. deleted: This message was deleted placeholders. view_once: view-once photos, videos and audio. Omit to wipe the whole days"`
 }
 
 type deleteForMeOutput struct {
 	ChatJID  string `json:"chat_jid"`
 	ChatName string `json:"chat_name,omitempty"`
-	Deleted  int    `json:"deleted" jsonschema:"number of messages deleted"`
+	Deleted  int    `json:"deleted" jsonschema:"number of lines deleted; 0 with kinds means the phone has no such line on those days, so try the neighbouring days"`
+	Warning  string `json:"warning,omitempty" jsonschema:"set when the deletion was only partial; tells what may remain and what to do"`
 }
+
+var deletableKinds = []domain.EntryKind{domain.EntryNotice, domain.EntryDeleted, domain.EntryViewOnce}
+
+const phoneUnreachableWarning = "the user's phone did not answer, so only the messages stored on this server were deleted: " +
+	"system notices, deleted-message placeholders and view-once media of those days may remain. " +
+	"Call again with the same dates when the phone is online (WhatsApp open)"
 
 func (t *Transport) registerWriteTools(server *mcp.Server) {
 	mcp.AddTool(server, &mcp.Tool{
@@ -119,9 +129,12 @@ func (t *Transport) registerWriteTools(server *mcp.Server) {
 
 	mcp.AddTool(server, &mcp.Tool{
 		Name: "delete_for_me",
-		Description: "Delete messages for the user only (WhatsApp's \"Delete for me\"): specific messages by ID and/or every stored message of given days in one chat. " +
-			"They disappear from this server's history and from all the user's devices; other participants keep their copies. " +
-			"It cannot be undone: confirm with the user exactly which messages or days first.",
+		Description: "Delete messages for the user only (WhatsApp's \"Delete for me\") in one chat: specific messages by ID and/or whole days. " +
+			"Days are deleted as the user's phone lists them, so lines this server never receives go too: system notices (\"You blocked this contact\", " +
+			"\"You unblocked this contact\"), \"This message was deleted\" placeholders and view-once media. To remove only such lines and keep the conversation, " +
+			"pass the day they appeared in dates and their kind in kinds: e.g. kinds [\"notice\"] with the day the user blocked someone removes the block notice. " +
+			"Everything deleted disappears from this server's history and from all the user's devices; other participants keep their copies. " +
+			"It cannot be undone: delete only what the user asked for, and confirm first when the chat, the days or the kinds are not clear from the request.",
 		Annotations: &mcp.ToolAnnotations{Title: "Delete WhatsApp messages for me", IdempotentHint: true, DestructiveHint: new(true), OpenWorldHint: new(true)},
 	}, t.deleteForMe)
 }
@@ -210,9 +223,20 @@ func (t *Transport) deleteForMe(ctx context.Context, _ *mcp.CallToolRequest, in 
 		}
 		days[i] = day
 	}
-	resp, err := t.service.DeleteForMe(ctx, &whatsappservice.DeleteForMeRequest{Chat: in.Chat, MessageIDs: in.MessageIDs, Days: days})
+	kinds := make([]domain.EntryKind, len(in.Kinds))
+	for i, kind := range in.Kinds {
+		kinds[i] = domain.EntryKind(strings.TrimSpace(kind))
+		if !slices.Contains(deletableKinds, kinds[i]) {
+			return nil, deleteForMeOutput{}, &inputError{field: "kinds", msg: "must be notice, deleted or view_once"}
+		}
+	}
+	resp, err := t.service.DeleteForMe(ctx, &whatsappservice.DeleteForMeRequest{Chat: in.Chat, MessageIDs: in.MessageIDs, Days: days, Kinds: kinds})
 	if err != nil {
 		return nil, deleteForMeOutput{}, err
 	}
-	return nil, deleteForMeOutput{ChatJID: resp.Chat.JID, ChatName: resp.Chat.Name, Deleted: resp.Deleted}, nil
+	out := deleteForMeOutput{ChatJID: resp.Chat.JID, ChatName: resp.Chat.Name, Deleted: resp.Deleted}
+	if resp.PhoneUnreachable {
+		out.Warning = phoneUnreachableWarning
+	}
+	return nil, out, nil
 }

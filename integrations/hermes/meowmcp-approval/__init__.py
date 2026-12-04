@@ -25,7 +25,7 @@ def _server_name() -> str:
 
 
 def _tool_kind(tool_name: str) -> Optional[str]:
-    prefix = f"mcp_{_server_name()}_"
+    prefix = f"mcp__{_server_name()}__"
     if tool_name == prefix + "send_message":
         return "text"
     if tool_name == prefix + "send_file":

@@ -223,8 +223,8 @@ platforms:
 ```
 
 `trust: full` is safe because the server, not Hermes, refuses unapproved sends: the `meowmcp-approval`
-plugin (`integrations/hermes/meowmcp-approval`) hooks `pre_tool_call` on `mcp_whatsapp_send_message` and
-`mcp_whatsapp_send_file`, shows you the recipient and the exact text (or file and caption) through Hermes'
+plugin (`integrations/hermes/meowmcp-approval`) hooks `pre_tool_call` on `mcp__whatsapp__send_message` and
+`mcp__whatsapp__send_file`, shows you the recipient and the exact text (or file and caption) through Hermes'
 approval prompt, and only after you approve adds a token valid for 2 minutes. A call that skips the plugin,
 changes a word or reuses the token is refused by meowmcp. Set `MEOWMCP_HERMES_SERVER` if the
 `mcp_servers` entry is not named `whatsapp`. Runs nobody can answer (cron, event runs) cannot send.

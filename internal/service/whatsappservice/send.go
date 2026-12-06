@@ -100,7 +100,14 @@ func (s *Service) SendMessage(ctx context.Context, req *SendMessageRequest) (Sen
 	if err := validateSendMessageRequest(req); err != nil {
 		return SendMessageResponse{}, err
 	}
-	finish, err := s.approvals.reserve(req.To, TextDigest(req.Text), req.Approval)
+	// Without a token, only a standing rule the user signed can authorize the text; send_file has no such path.
+	var finish func(sent bool)
+	var err error
+	if s.approvals != nil && strings.TrimSpace(req.Approval) == "" {
+		finish, err = s.sendRules.reserve(ctx, req.To, req.Text)
+	} else {
+		finish, err = s.approvals.reserve(req.To, TextDigest(req.Text), req.Approval)
+	}
 	if err != nil {
 		return SendMessageResponse{}, err
 	}

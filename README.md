@@ -129,6 +129,60 @@ Each token sends once (it is released again if WhatsApp did not take the message
 sent (default: base name of `file_path`) and `caption` is trimmed. Without the secret the server logs a
 warning at startup and sends whatever it is asked to.
 
+### Send rules
+
+A send rule is a standing approval for `send_message` only: one recipient (exact JID), one fixed text
+template, a validity window and a maximum number of sends, all signed by the client with the same
+`MEOWMCP_SEND_APPROVAL_SECRET`. A `send_message` without `approval` goes out when an active rule matches
+recipient and text; otherwise it gets the usual `sending needs an approval token` error. A call that carries
+a token takes the token path only, and `send_file` is never covered by a rule.
+
+In the template, `{name}` stands for 1 to 40 characters of `[0-9A-Za-z /:.,-]` (no accents, newlines,
+`?`, `=`, `*` or `@`); everything else must match literally, start to end.
+`Lembrete: tomar {dose} às {hora}.` accepts `Lembrete: tomar 1/2 comprimido às 08:00.` and nothing longer.
+
+From Hermes (Telegram or terminal), with the `meowmcp-approval` plugin:
+
+```
+/whatsapp_rule add +5511999998888 2027-03-31 120 Lembrete: tomar {dose} às {hora}.
+/whatsapp_rule list
+/whatsapp_rule revoke 1e3599
+```
+
+`add <to> <until> <max_sends> <template>`: `to` is a phone number without spaces or a JID; `until` is
+`YYYY-MM-DD` (through the end of that day) or `YYYY-MM-DDTHH:MM`, in the Hermes host's time zone; the rule
+starts now. Hermes asks you to confirm with a button before it signs. Hermes turns `—` and `–` in a command
+into `--` and `-`, so keep long dashes out of templates. `list` shows each rule's status (`active`, `pending`,
+`expired`, `exhausted`, `revoked`) and `used/max_sends`; `revoke` takes effect on the next send. Expired and
+used-up rules stop on their own.
+
+The plugin talks to the HTTP API next to `/mcp` (http transport only, same bearer token), at
+`MEOWMCP_URL` (default `http://127.0.0.1:8484`) with `MEOWMCP_AUTH_TOKEN`:
+
+| Request | Body / answer |
+| --- | --- |
+| `POST /send-rules` | `{id, to, template, valid_from, valid_until, max_sends, created_at, signature}`, times in unix seconds; 201, 400 (invalid or bad signature), 409 (id taken, revoked ones included) |
+| `GET /send-rules` | `{rules: [...]}` with `used`, `revoked_at`, `status` |
+| `DELETE /send-rules/{id}` | revokes; 404 if unknown |
+| `POST /send-rules/match` | `{to, text}` → `{matched, rule_id}`; the plugin uses it to skip the approval prompt |
+
+```
+signature = base64url_nopad(HMAC-SHA256(secret, "meowmcp-rule-v1\n" + id + "\n" + to + "\n" + sha256hex(template)
+            + "\n" + valid_from + "\n" + valid_until + "\n" + max_sends + "\n" + created_at))
+```
+
+Rules live in `<data-dir>/send_rules.db` with their use count; each send under a rule is logged there
+(`send_rule_uses`: rule, recipient, SHA-256 of the text, time) and in the server log, never the text or a
+secret. Every stored rule is verified again on each send, so editing one in the database disables it.
+
+Threat model: the agent and anything it reads (an incoming WhatsApp message, an email, a web page) can
+make it call tools, but no MCP tool creates, changes or lists rules, and a rule needs the secret, which only
+the server and the plugin hold. The plugin creates rules only from `/whatsapp_rule` typed in Telegram or a
+terminal (never webhook, cron or API runs) and after you press *Criar*. An injected message can at most
+make the agent send text that fits a template you signed, to that recipient, within its window and count.
+Out of scope, as for tokens: whoever can read the secret (the VPS user's `.env` files, the container
+environment) or write `send_rules.db` (to reset counts or un-revoke) can do the same as the plugin.
+
 ## Run
 
 Requires Go 1.26+. No CGO (pure-Go SQLite).
@@ -160,7 +214,8 @@ make build                       # ./bin/meowmcp
 | `-stt-language` | `MEOWMCP_STT_LANGUAGE` | empty, auto-detect; ISO-639-1 hint such as `pt` |
 
 Logs go to stderr. The data dir holds `session.db` (whatsmeow keys — treat it like a password),
-`messages.db` (local history), `media/` (downloaded attachments) and `qr.png` while pairing.
+`messages.db` (local history), `send_rules.db` (send rules and their use log), `media/` (downloaded
+attachments) and `qr.png` while pairing.
 
 ### stdio vs http
 
@@ -227,7 +282,8 @@ plugin (`integrations/hermes/meowmcp-approval`) hooks `pre_tool_call` on `mcp__w
 `mcp__whatsapp__send_file`, shows you the recipient and the exact text (or file and caption) through Hermes'
 approval prompt, and only after you approve adds a token valid for 2 minutes. A call that skips the plugin,
 changes a word or reuses the token is refused by meowmcp. Set `MEOWMCP_HERMES_SERVER` if the
-`mcp_servers` entry is not named `whatsapp`. Runs nobody can answer (cron, event runs) cannot send.
+`mcp_servers` entry is not named `whatsapp`. Runs nobody can answer (cron, event runs) can send only text
+covered by a [send rule](#send-rules).
 
 `events: true` gives the agent `subscribe_event`: "watch the chat with Sthefanny" becomes a subscription to
 `chat.message_received` with `{"chat": "+55..."}`, and each reply starts a run whose prompt already holds
@@ -259,9 +315,10 @@ internal/providers/whatsappprovider   whatsmeow session: pairing, reconnect, eve
 internal/providers/sttprovider        speech-to-text
 internal/providers/webhookprovider    Standard Webhooks delivery for MCP events
 internal/repositories/messagesrepo    SQLite chat/message history
+internal/repositories/sendrulesrepo   SQLite send rules, use counts and use log
 internal/service/whatsappservice      transport-agnostic use cases (reused by a future HTTP API)
-internal/transport/mcptransport       MCP tools and events
-integrations/hermes/meowmcp-approval  Hermes plugin that mints send approvals
+internal/transport/mcptransport       MCP tools and events, send rules HTTP API
+integrations/hermes/meowmcp-approval  Hermes plugin that mints send approvals and manages send rules
 ```
 
 ## Development

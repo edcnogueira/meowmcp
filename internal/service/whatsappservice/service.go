@@ -56,6 +56,8 @@ type Transcriber interface {
 type Config struct {
 	MediaDir           string
 	SendApprovalSecret string
+	// SendRules stores the standing send rules; nil leaves send_message to per-message tokens only.
+	SendRules SendRulesRepository
 }
 
 type Service struct {
@@ -64,6 +66,7 @@ type Service struct {
 	transcriber Transcriber
 	mediaDir    string
 	approvals   *approvals
+	sendRules   *sendRules
 	broker      *broker
 }
 
@@ -74,6 +77,7 @@ func New(whatsapp WhatsApp, messages MessagesRepository, transcriber Transcriber
 		transcriber: transcriber,
 		mediaDir:    cfg.MediaDir,
 		approvals:   newApprovals(cfg.SendApprovalSecret),
+		sendRules:   newSendRules(cfg.SendApprovalSecret, cfg.SendRules),
 		broker:      newBroker(),
 	}
 }

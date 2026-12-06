@@ -17,3 +17,10 @@ var (
 	ErrApprovalRequired = errors.New("sending needs an approval token: the user's client mints it after the user approves this exact recipient and text, so ask the user to approve the message; do not retry on your own")
 	ErrApprovalInvalid  = errors.New("approval token rejected; ask the user to approve the message again")
 )
+
+var (
+	ErrSendRuleInvalid  = errors.New("send rule rejected")
+	ErrSendRuleExists   = errors.New("a send rule with this id already exists")
+	ErrSendRuleNotFound = errors.New("send rule not found")
+	ErrSendRulesOff     = errors.New("send rules are off: the server has no MEOWMCP_SEND_APPROVAL_SECRET")
+)

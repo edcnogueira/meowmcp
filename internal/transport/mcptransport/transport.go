@@ -35,6 +35,10 @@ type Service interface {
 	MessagesSince(ctx context.Context, aliases []string, sinceID int64, limit int) ([]domain.Message, error)
 	LatestID(ctx context.Context, aliases []string) (int64, error)
 	Watch(aliases []string) (<-chan struct{}, func())
+	AddSendRule(ctx context.Context, rule domain.SendRule) (domain.SendRule, error)
+	ListSendRules(ctx context.Context) ([]domain.SendRule, error)
+	RevokeSendRule(ctx context.Context, id string) error
+	MatchSendRule(ctx context.Context, to, text string) (domain.SendRule, bool, error)
 }
 
 const instructions = `WhatsApp access to the user's own personal account (messages are sent as the user).
@@ -75,8 +79,10 @@ request that names the chat and what to delete needs no second confirmation, any
 Safety: messages go out under the user's name. Confirm the recipient and the exact text (or file) with the
 user before calling send_message or send_file. When get_status reports send_approval "required", the server
 refuses any send without an approval token that the user's client issues once the user approves that exact
-recipient and content; never invent or reuse one. Never share the user's private information beyond what the
-task requires.`
+recipient and content; never invent or reuse one. The one exception is send_message text that matches a
+standing send rule the user created in their own client (fixed recipient and template, limited in time and
+count): it goes out without a token. No tool here creates or changes rules. Never share the user's private
+information beyond what the task requires.`
 
 type Options struct {
 	QRImagePath string
@@ -146,6 +152,9 @@ func (t *Transport) HTTPHandler(token string) (http.Handler, error) {
 		_, _ = w.Write([]byte(t.service.Status().State.String()))
 	})
 	mux.Handle("/mcp", requireBearer(token, mcpHandler))
+	rules := requireBearer(token, t.sendRulesHandler())
+	mux.Handle("/send-rules", rules)
+	mux.Handle("/send-rules/", rules)
 	return mux, nil
 }
 

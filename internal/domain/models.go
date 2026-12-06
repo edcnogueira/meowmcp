@@ -148,3 +148,26 @@ const (
 	EntryDeleted  EntryKind = "deleted"
 	EntryViewOnce EntryKind = "view_once"
 )
+
+// SendRule is a standing approval the user's client signed: send_message may send text matching Template to
+// Recipient without a per-message token while the rule is valid, not revoked and under MaxSends.
+type SendRule struct {
+	ID         string
+	Recipient  string
+	Template   string
+	ValidFrom  time.Time
+	ValidUntil time.Time
+	MaxSends   int
+	CreatedAt  time.Time
+	Signature  string
+	Used       int
+	RevokedAt  time.Time
+}
+
+// SendRuleUse records one message sent under a rule; the text is kept as its SHA-256 only.
+type SendRuleUse struct {
+	RuleID     string
+	Recipient  string
+	TextSHA256 string
+	SentAt     time.Time
+}

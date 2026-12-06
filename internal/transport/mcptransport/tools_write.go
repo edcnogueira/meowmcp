@@ -17,7 +17,7 @@ type sendMessageInput struct {
 	To        string `json:"to" jsonschema:"recipient: phone number with country code (e.g. +5511999998888) or chat JID (user or group). A phone number starts a new conversation if none exists"`
 	Text      string `json:"text" jsonschema:"message text, written as the user (first person). WhatsApp formatting: *bold* _italic_ ~strike~"`
 	ReplyToID string `json:"reply_to_id,omitempty" jsonschema:"ID of a message in the same chat to quote-reply"`
-	Approval  string `json:"approval,omitempty" jsonschema:"approval token issued by the user's client for this exact recipient and text; required when get_status reports send_approval required. Never invent one"`
+	Approval  string `json:"approval,omitempty" jsonschema:"approval token issued by the user's client for this exact recipient and text; required when get_status reports send_approval required, unless the text matches a standing send rule the user created. Never invent one"`
 }
 
 type sendMessageOutput struct {

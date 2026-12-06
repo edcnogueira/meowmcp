@@ -22,6 +22,7 @@ import (
 	"github.com/edcnogueira/meowmcp/internal/providers/webhookprovider"
 	"github.com/edcnogueira/meowmcp/internal/providers/whatsappprovider"
 	"github.com/edcnogueira/meowmcp/internal/repositories/messagesrepo"
+	"github.com/edcnogueira/meowmcp/internal/repositories/sendrulesrepo"
 	"github.com/edcnogueira/meowmcp/internal/service/whatsappservice"
 	"github.com/edcnogueira/meowmcp/internal/transport/mcptransport"
 )
@@ -69,6 +70,12 @@ func run(ctx context.Context, cfg config.Config, logger *zap.Logger) error {
 	}
 	defer messages.Close()
 
+	sendRules, err := sendrulesrepo.Open(ctx, filepath.Join(cfg.DataDir, "send_rules.db"))
+	if err != nil {
+		return err
+	}
+	defer sendRules.Close()
+
 	wa, err := whatsappprovider.New(ctx, messagesrepo.DSN(filepath.Join(cfg.DataDir, "session.db")), logger)
 	if err != nil {
 		return err
@@ -91,6 +98,7 @@ func run(ctx context.Context, cfg config.Config, logger *zap.Logger) error {
 	service := whatsappservice.New(wa, messages, transcriber, whatsappservice.Config{
 		MediaDir:           filepath.Join(cfg.DataDir, "media"),
 		SendApprovalSecret: cfg.SendApprovalSecret,
+		SendRules:          sendRules,
 	})
 	wa.SetUpdateHandler(service.HandleUpdate)
 	wa.Start(ctx)
